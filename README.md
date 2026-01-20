@@ -6,6 +6,20 @@ Simple [RTSP](https://en.wikipedia.org/wiki/Real_Time_Streaming_Protocol), [HTTP
 
 This repository is a maintained fork of the original ESP32CAM-RTSP project by Ronald Zeldent (rzeldent): https://github.com/rzeldent/esp32cam-rtsp. All core functionality and design credit goes to the original author; this fork adds an hourly auto-reboot mitigation and minor configuration/documentation tweaks.
 
+## Fork Notes
+
+- Purpose: Private testing fork to mitigate occasional camera hangs by adding an hourly auto-reboot.
+- Changes in this fork:
+  - Hourly auto-reboot: Configurable `AUTO_REBOOT_SECONDS` (default 3600) and periodic check in `loop()` that calls `handle_restart()`.
+  - Configuration tweaks: Updated default SSID/password and `CONFIG_VERSION` bump; simplified `thingName` to use the SSID.
+  - Documentation: Added progress summary and attribution.
+- Model coverage: Reboot logic is board-agnostic and applies to all supported boards.
+- Release intent: This repo remains private until testing confirms stability; no public release yet.
+
+### Upstream License Note
+
+This fork respects the upstream licensing of dependencies (e.g., Micro-RTSP under MIT). Please consult the upstream repository for its license terms. If/when this fork is published publicly, a consolidated `LICENSE` file mirroring upstream licensing will be added.
+
 > [!IMPORTANT]  
 > New branch available! Here [branch: develop](https://github.com/rzeldent/esp32cam-rtsp/tree/develop)
 > This branch supports all the current devices and the Seeed Studio Xiao esp32s3!
