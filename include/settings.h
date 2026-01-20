@@ -44,3 +44,33 @@
 #ifndef AUTO_REBOOT_SECONDS
 #define AUTO_REBOOT_SECONDS 3600
 #endif
+
+// SD recording configuration
+#ifndef SD_RECORDING_ENABLED
+#define SD_RECORDING_ENABLED true
+#endif
+
+// Timelapse photo interval (seconds)
+#ifndef TIMELAPSE_SECONDS
+#define TIMELAPSE_SECONDS 300
+#endif
+
+// Video chunk duration (seconds)
+#ifndef VIDEO_CHUNK_SECONDS
+#define VIDEO_CHUNK_SECONDS 900
+#endif
+
+// Interval between recorded video frames (milliseconds)
+#ifndef RECORD_FRAME_INTERVAL_MS
+#define RECORD_FRAME_INTERVAL_MS 1000
+#endif
+
+// Minimum free space percent to keep on SD; if below, delete oldest files
+#ifndef SD_MAX_STORAGE_MB
+#define SD_MAX_STORAGE_MB 512
+#endif
+
+// Base folder on SD card for storage
+#ifndef SD_BASE_DIR
+#define SD_BASE_DIR "/espcam_rtsp"
+#endif

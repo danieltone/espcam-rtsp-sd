@@ -16,6 +16,12 @@
 #include <moustache.h>
 #include <settings.h>
 
+// SD storage
+#if SD_RECORDING_ENABLED
+#include <FS.h>
+#include <SD_MMC.h>
+#endif
+
 // Milliseconds derived from AUTO_REBOOT_SECONDS defined in settings
 #define AUTO_REBOOT_MS (AUTO_REBOOT_SECONDS * 1000UL)
 
@@ -63,6 +69,181 @@ IotWebConf iotWebConf(thingName.c_str(), &dnsServer, &web_server, WIFI_PASSWORD,
 
 // Camera initialization result
 esp_err_t camera_init_result;
+
+#if SD_RECORDING_ENABLED
+// SD card state and paths
+static bool sd_ready = false;
+static unsigned long last_photo_ms = 0;
+static unsigned long last_record_frame_ms = 0;
+static unsigned long current_chunk_start_ms = 0;
+static String current_chunk_dir = "";
+
+static String sd_root = String("/sdcard") + String(SD_BASE_DIR);
+static String sd_photos = sd_root + String("/photos");
+static String sd_video = sd_root + String("/video");
+
+static uint64_t calc_dir_size(const String &path)
+{
+  uint64_t total = 0;
+  File dir = SD_MMC.open(path);
+  if (!dir || !dir.isDirectory())
+    return 0;
+  while (true)
+  {
+    File entry = dir.openNextFile();
+    if (!entry)
+      break;
+    if (entry.isDirectory())
+    {
+      total += calc_dir_size(String(entry.name()));
+    }
+    else
+    {
+      total += entry.size();
+    }
+    entry.close();
+  }
+  dir.close();
+  return total;
+}
+
+static void ensure_dir(const String &path)
+{
+  if (!SD_MMC.exists(path))
+  {
+    SD_MMC.mkdir(path);
+  }
+}
+
+static void init_sd_storage()
+{
+  // Use 1-bit mode for ESP32-CAM SD slot for reliability
+  if (!SD_MMC.begin("/sdcard", true))
+  {
+    log_e("SD_MMC begin failed");
+    sd_ready = false;
+    return;
+  }
+  sd_ready = true;
+  ensure_dir(sd_root);
+  ensure_dir(sd_photos);
+  ensure_dir(sd_video);
+}
+
+static void delete_oldest_in_dir(const String &path)
+{
+  File dir = SD_MMC.open(path);
+  if (!dir || !dir.isDirectory())
+    return;
+  String oldest_name = "";
+  while (true)
+  {
+    File entry = dir.openNextFile();
+    if (!entry)
+      break;
+    if (!entry.isDirectory())
+    {
+      String name = String(entry.name());
+      if (oldest_name.length() == 0 || name < oldest_name)
+      {
+        oldest_name = name;
+      }
+    }
+    entry.close();
+  }
+  dir.close();
+  if (oldest_name.length() > 0)
+  {
+    String to_delete = path + String("/") + oldest_name;
+    SD_MMC.remove(to_delete);
+    log_w("Deleted oldest file: %s", to_delete.c_str());
+  }
+}
+
+static void rotate_if_exceeds_budget()
+{
+  const uint64_t max_bytes = (uint64_t)SD_MAX_STORAGE_MB * 1024ULL * 1024ULL;
+  uint64_t used = calc_dir_size(sd_root);
+  while (used > max_bytes)
+  {
+    // Prefer deleting oldest video frame, then photo
+    delete_oldest_in_dir(sd_video);
+    delete_oldest_in_dir(sd_photos);
+    used = calc_dir_size(sd_root);
+  }
+}
+
+static String make_name_ms()
+{
+  // Use millis for monotonic increasing names
+  return String(millis());
+}
+
+static void write_jpeg_to_file(const String &filepath)
+{
+  auto fb_len = cam.getSize();
+  auto fb = cam.getfb();
+  if (fb == nullptr || fb_len == 0)
+    return;
+  File f = SD_MMC.open(filepath, FILE_WRITE);
+  if (!f)
+  {
+    log_e("Failed to open %s for write", filepath.c_str());
+    return;
+  }
+  f.write((const uint8_t *)fb, fb_len);
+  f.close();
+}
+
+static void take_timelapse_if_due()
+{
+  if (!sd_ready)
+    return;
+  unsigned long now = millis();
+  if (now - last_photo_ms >= (unsigned long)TIMELAPSE_SECONDS * 1000UL)
+  {
+    // Refresh frame buffer then save a snapshot
+    cam.run();
+    String name = make_name_ms() + String(".jpg");
+    String path = sd_photos + String("/") + name;
+    write_jpeg_to_file(path);
+    log_i("Timelapse saved: %s", path.c_str());
+    last_photo_ms = now;
+    rotate_if_exceeds_budget();
+  }
+}
+
+static void start_new_chunk_if_needed()
+{
+  if (!sd_ready)
+    return;
+  unsigned long now = millis();
+  if (current_chunk_dir.length() == 0 || (now - current_chunk_start_ms) >= (unsigned long)VIDEO_CHUNK_SECONDS * 1000UL)
+  {
+    // Create a new chunk directory under /video
+    current_chunk_start_ms = now;
+    current_chunk_dir = sd_video + String("/") + make_name_ms();
+    ensure_dir(current_chunk_dir);
+    log_i("New video chunk: %s", current_chunk_dir.c_str());
+  }
+}
+
+static void record_frame_if_due()
+{
+  if (!sd_ready || current_chunk_dir.length() == 0)
+    return;
+  unsigned long now = millis();
+  if (now - last_record_frame_ms >= (unsigned long)RECORD_FRAME_INTERVAL_MS)
+  {
+    cam.run();
+    String name = make_name_ms() + String(".jpg");
+    String path = current_chunk_dir + String("/") + name;
+    write_jpeg_to_file(path);
+    last_record_frame_ms = now;
+    rotate_if_exceeds_budget();
+  }
+}
+#endif
 
 void handle_root()
 {
@@ -441,6 +622,10 @@ void setup()
   web_server.on("/restart", HTTP_GET, handle_restart);
   web_server.onNotFound([]()
                         { iotWebConf.handleNotFound(); });
+
+#if SD_RECORDING_ENABLED
+  init_sd_storage();
+#endif
 }
 
 void loop()
@@ -456,4 +641,11 @@ void loop()
   {
     handle_restart();
   }
+
+#if SD_RECORDING_ENABLED
+  // SD-based timelapse and chunked frame recording
+  take_timelapse_if_due();
+  start_new_chunk_if_needed();
+  record_frame_if_due();
+#endif
 }
