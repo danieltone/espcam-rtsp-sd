@@ -1,0 +1,34 @@
+Progress & Changes Summary
+
+Problem
+- Camera occasionally hangs during continuous operation.
+- To recover from the hung state, we added an automatic hourly reboot. The goal is to proactively reset the system before it fully freezes.
+
+Changes Implemented
+- Auto-reboot interval setting: Added `AUTO_REBOOT_SECONDS` (default 3600 = 1 hour) in include/settings.h. See [include/settings.h](include/settings.h#L43-L45).
+- Milliseconds helper: Derived `AUTO_REBOOT_MS` from the seconds value for use in the main loop. See [src/main.cpp](src/main.cpp#L20).
+- Hourly reboot check in loop: Added a non-blocking check using `millis()` in `loop()` to trigger a restart when the configured interval passes. See [src/main.cpp](src/main.cpp#L449-L456).
+- Restart handler: The existing `handle_restart()` disconnects WiFi and performs `ESP.restart()`. See [src/main.cpp](src/main.cpp#L233-L239).
+
+Related configuration tweaks
+- Updated WiFi SSID/password and bumped `CONFIG_VERSION` to 1.7 to reflect config changes. See [include/settings.h](include/settings.h#L5-L11).
+- Model coverage: The reboot logic is board-agnostic and applies across all supported environments.
+
+Rationale
+- ESP32-CAM devices can enter a hung state due to camera driver, RTSP streaming, or WiFi stack issues under long uptimes.
+- A periodic reboot (every hour) is a pragmatic mitigation to restore functionality before a deep freeze occurs.
+- Using a non-blocking `millis()`-based check avoids interfering with RTSP and web server loops.
+
+Operational Notes
+- Adjust interval: Change `AUTO_REBOOT_SECONDS` in include/settings.h to tune the reboot cadence.
+- Behavior: On trigger, `handle_restart()` disconnects WiFi and reboots, which should clear transient faults.
+- Limitations: If the system hard-freezes and the loop stops running entirely, the check cannot execute; however, the hourly reboot aims to prevent reaching that state.
+
+Testing & Verification
+- Build and upload succeeded via PlatformIO tasks.
+- Observed normal operation between reboots; after the interval, device restarts and resumes service.
+
+Future Improvements (optional)
+- Log last reboot time and reason to persistent storage for diagnostics.
+- Add a web-configurable parameter to enable/disable and adjust the reboot interval without recompilation.
+- Consider a watchdog timer for deeper freeze recovery if needed.

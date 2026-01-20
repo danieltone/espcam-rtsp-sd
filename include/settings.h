@@ -3,9 +3,9 @@
 #define APP_TITLE "ESP32CAM-RTSP"
 #define APP_VERSION "1.0"
 
-#define WIFI_SSID "ESP32CAM-RTSP"
-#define WIFI_PASSWORD nullptr
-#define CONFIG_VERSION "1.6"
+#define WIFI_SSID "Cam Config"
+#define WIFI_PASSWORD "password"
+#define CONFIG_VERSION "1.7"
 
 #define OTA_PASSWORD "ESP32CAM-RTSP"
 
@@ -39,3 +39,8 @@
 #define DEFAULT_COLORBAR false
 
 #define DEFAULT_LED_INTENSITY 0
+
+// Auto reboot interval in seconds (default: 1 hour)
+#ifndef AUTO_REBOOT_SECONDS
+#define AUTO_REBOOT_SECONDS 3600
+#endif

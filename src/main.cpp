@@ -16,6 +16,9 @@
 #include <moustache.h>
 #include <settings.h>
 
+// Milliseconds derived from AUTO_REBOOT_SECONDS defined in settings
+#define AUTO_REBOOT_MS (AUTO_REBOOT_SECONDS * 1000UL)
+
 // HTML files
 extern const char index_html_min_start[] asm("_binary_html_index_min_html_start");
 
@@ -55,7 +58,7 @@ std::unique_ptr<rtsp_server> camera_server;
 // Web server
 WebServer web_server(80);
 
-auto thingName = String(WIFI_SSID) + "-" + String(ESP.getEfuseMac(), 16);
+auto thingName = String(WIFI_SSID);
 IotWebConf iotWebConf(thingName.c_str(), &dnsServer, &web_server, WIFI_PASSWORD, CONFIG_VERSION);
 
 // Camera initialization result
@@ -446,4 +449,11 @@ void loop()
 
   if (camera_server)
     camera_server->doLoop();
+
+  // Non-blocking hourly reboot to keep device fresh
+  static unsigned long last_reboot_check = millis();
+  if ((millis() - last_reboot_check) >= AUTO_REBOOT_MS)
+  {
+    handle_restart();
+  }
 }
