@@ -20,6 +20,21 @@ This repository is a maintained fork of the original ESP32CAM-RTSP project by Ro
 
 This fork respects the upstream licensing of dependencies (e.g., Micro-RTSP under MIT). Please consult the upstream repository for its license terms. If/when this fork is published publicly, a consolidated `LICENSE` file mirroring upstream licensing will be added.
 
+## Test Checklist
+
+- Build firmware: `pio run`
+- Upload firmware (example env): `pio run -t upload -e esp32cam_ai_thinker`
+- Monitor logs: `pio device monitor`
+- Web UI: Confirm captive portal/config pages load; save config and reboot.
+- RTSP stream: Verify playback via VLC using device IP (e.g., `rtsp://<ip>:554/mjpeg/1`).
+- Snapshot endpoint: Verify `http://<ip>/snapshot` returns a JPEG.
+- Hourly reboot:
+  - For faster validation, temporarily set `AUTO_REBOOT_SECONDS` in [include/settings.h](include/settings.h) to a shorter interval (e.g., 300).
+  - Confirm reboot occurs and services resume (web UI, RTSP, snapshot).
+- Restore interval: Return `AUTO_REBOOT_SECONDS` to 3600 after testing.
+
+See change details in [CHANGELOG.md](CHANGELOG.md).
+
 > [!IMPORTANT]  
 > New branch available! Here [branch: develop](https://github.com/rzeldent/esp32cam-rtsp/tree/develop)
 > This branch supports all the current devices and the Seeed Studio Xiao esp32s3!
