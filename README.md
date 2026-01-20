@@ -4,6 +4,8 @@
 
 Simple [RTSP](https://en.wikipedia.org/wiki/Real_Time_Streaming_Protocol), [HTTP JPEG Streamer](https://en.wikipedia.org/wiki/Motion_JPEG) and image server with configuration through the web interface.
 
+This repository is a maintained fork of the original ESP32CAM-RTSP project by Ronald Zeldent (rzeldent): https://github.com/rzeldent/esp32cam-rtsp. All core functionality and design credit goes to the original author; this fork adds an hourly auto-reboot mitigation and minor configuration/documentation tweaks.
+
 > [!IMPORTANT]  
 > New branch available! Here [branch: develop](https://github.com/rzeldent/esp32cam-rtsp/tree/develop)
 > This branch supports all the current devices and the Seeed Studio Xiao esp32s3!
@@ -356,7 +358,12 @@ Make sure it is connected the right way around (Camera pointing away from the bo
 
 ## Credits
 
-esp32cam-rtsp depends on PlatformIO, Bootstrap 5 and Micro-RTSP by Kevin Hester.
+- Original project and primary author: Ronald Zeldent (rzeldent) — https://github.com/rzeldent/esp32cam-rtsp
+- RTSP implementation: Micro-RTSP by Kevin Hester — https://github.com/geeksville/Micro-RTSP (MIT License)
+- Web configuration: IotWebConf by prampec — https://github.com/prampec/IotWebConf
+- Templating: micro-moustache — https://github.com/rzeldent/micro-moustache
+- Build system: PlatformIO — https://platformio.org
+- UI: Bootstrap 5 — https://getbootstrap.com
 
 ## Change history
 
