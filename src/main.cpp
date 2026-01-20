@@ -55,6 +55,14 @@ auto param_vflip = iotwebconf::Builder<iotwebconf::CheckboxTParameter>("vm").lab
 auto param_dcw = iotwebconf::Builder<iotwebconf::CheckboxTParameter>("dcw").label("Downsize enable").defaultValue(DEFAULT_DCW).build();
 auto param_colorbar = iotwebconf::Builder<iotwebconf::CheckboxTParameter>("cb").label("Colorbar").defaultValue(DEFAULT_COLORBAR).build();
 
+// Storage configuration parameters
+auto param_group_storage = iotwebconf::ParameterGroup("storage", "Storage settings");
+auto param_sd_enabled = iotwebconf::Builder<iotwebconf::CheckboxTParameter>("sdrec").label("Enable SD recording").defaultValue(SD_RECORDING_ENABLED).build();
+auto param_timelapse_sec = iotwebconf::Builder<iotwebconf::UIntTParameter<unsigned long>>("tls").label("Timelapse interval (sec)").defaultValue(TIMELAPSE_SECONDS).min(30).max(86400).build();
+auto param_chunk_sec = iotwebconf::Builder<iotwebconf::UIntTParameter<unsigned long>>("vchunk").label("Video chunk duration (sec)").defaultValue(VIDEO_CHUNK_SECONDS).min(60).max(7200).build();
+auto param_record_interval_ms = iotwebconf::Builder<iotwebconf::UIntTParameter<unsigned long>>("rfms").label("Record frame interval (ms)").defaultValue(RECORD_FRAME_INTERVAL_MS).min(200).max(10000).build();
+auto param_storage_mb = iotwebconf::Builder<iotwebconf::UIntTParameter<unsigned long>>("sdmb").label("SD max storage (MB)").defaultValue(SD_MAX_STORAGE_MB).min(64).max(16384).build();
+
 // Camera
 OV2640 cam;
 // DNS Server
@@ -73,6 +81,12 @@ esp_err_t camera_init_result;
 #if SD_RECORDING_ENABLED
 // SD card state and paths
 static bool sd_ready = false;
+// Runtime-configurable knobs
+static bool cfg_sd_enabled = SD_RECORDING_ENABLED;
+static unsigned long cfg_timelapse_sec = TIMELAPSE_SECONDS;
+static unsigned long cfg_chunk_sec = VIDEO_CHUNK_SECONDS;
+static unsigned long cfg_record_interval_ms = RECORD_FRAME_INTERVAL_MS;
+static unsigned long cfg_max_storage_mb = SD_MAX_STORAGE_MB;
 static unsigned long last_photo_ms = 0;
 static unsigned long last_record_frame_ms = 0;
 static unsigned long current_chunk_start_ms = 0;
@@ -197,10 +211,10 @@ static void write_jpeg_to_file(const String &filepath)
 
 static void take_timelapse_if_due()
 {
-  if (!sd_ready)
+  if (!sd_ready || !cfg_sd_enabled)
     return;
   unsigned long now = millis();
-  if (now - last_photo_ms >= (unsigned long)TIMELAPSE_SECONDS * 1000UL)
+  if (now - last_photo_ms >= (unsigned long)cfg_timelapse_sec * 1000UL)
   {
     // Refresh frame buffer then save a snapshot
     cam.run();
@@ -215,10 +229,10 @@ static void take_timelapse_if_due()
 
 static void start_new_chunk_if_needed()
 {
-  if (!sd_ready)
+  if (!sd_ready || !cfg_sd_enabled)
     return;
   unsigned long now = millis();
-  if (current_chunk_dir.length() == 0 || (now - current_chunk_start_ms) >= (unsigned long)VIDEO_CHUNK_SECONDS * 1000UL)
+  if (current_chunk_dir.length() == 0 || (now - current_chunk_start_ms) >= (unsigned long)cfg_chunk_sec * 1000UL)
   {
     // Create a new chunk directory under /video
     current_chunk_start_ms = now;
@@ -230,10 +244,10 @@ static void start_new_chunk_if_needed()
 
 static void record_frame_if_due()
 {
-  if (!sd_ready || current_chunk_dir.length() == 0)
+  if (!sd_ready || !cfg_sd_enabled || current_chunk_dir.length() == 0)
     return;
   unsigned long now = millis();
-  if (now - last_record_frame_ms >= (unsigned long)RECORD_FRAME_INTERVAL_MS)
+  if (now - last_record_frame_ms >= (unsigned long)cfg_record_interval_ms)
   {
     cam.run();
     String name = make_name_ms() + String(".jpg");
@@ -285,6 +299,28 @@ void handle_root()
       {"FreeHeap", format_memory(ESP.getFreeHeap())},
       {"MaxAllocHeap", format_memory(ESP.getMaxAllocHeap())},
       {"NumRTSPSessions", camera_server != nullptr ? String(camera_server->num_connected()) : "RTSP server disabled"},
+      // Storage status
+    #if SD_RECORDING_ENABLED
+      {"SDEnabled", String(cfg_sd_enabled ? "Enabled" : "Disabled")},
+      {"SDReady", String(sd_ready ? "Ready" : "Not ready")},
+      {"SDRoot", sd_root},
+      {"SDUsage", format_memory(calc_dir_size(sd_root))},
+      {"SDMax", format_memory((uint64_t)cfg_max_storage_mb * 1024ULL * 1024ULL)},
+      {"LastTimelapse", last_photo_ms == 0 ? String("Never") : String(format_duration((millis() - last_photo_ms) / 1000)) + " ago"},
+      {"LastVideoFrame", last_record_frame_ms == 0 ? String("Never") : String(format_duration((millis() - last_record_frame_ms) / 1000)) + " ago"},
+      {"CurrentChunkPath", current_chunk_dir.length() ? current_chunk_dir : String("-")},
+      {"ChunkElapsed", current_chunk_dir.length() ? String(format_duration((millis() - current_chunk_start_ms) / 1000)) : String("-")},
+    #else
+      {"SDEnabled", String("Disabled at compile-time")},
+      {"SDReady", String("Not available")},
+      {"SDRoot", String("-")},
+      {"SDUsage", String("-")},
+      {"SDMax", String("-")},
+      {"LastTimelapse", String("-")},
+      {"LastVideoFrame", String("-")},
+      {"CurrentChunkPath", String("-")},
+      {"ChunkElapsed", String("-")},
+    #endif
       // Network
       {"HostName", hostname},
       {"MacAddress", WiFi.macAddress()},
@@ -514,6 +550,14 @@ void on_config_saved()
 {
   log_v("on_config_saved");
   update_camera_settings();
+#if SD_RECORDING_ENABLED
+  // Update runtime storage settings
+  cfg_sd_enabled = param_sd_enabled.value();
+  cfg_timelapse_sec = param_timelapse_sec.value();
+  cfg_chunk_sec = param_chunk_sec.value();
+  cfg_record_interval_ms = param_record_interval_ms.value();
+  cfg_max_storage_mb = param_storage_mb.value();
+#endif
 }
 
 void setup()
@@ -582,6 +626,14 @@ void setup()
   param_group_camera.addItem(&param_dcw);
   param_group_camera.addItem(&param_colorbar);
   iotWebConf.addParameterGroup(&param_group_camera);
+
+  // Storage parameter group
+  param_group_storage.addItem(&param_sd_enabled);
+  param_group_storage.addItem(&param_timelapse_sec);
+  param_group_storage.addItem(&param_chunk_sec);
+  param_group_storage.addItem(&param_record_interval_ms);
+  param_group_storage.addItem(&param_storage_mb);
+  iotWebConf.addParameterGroup(&param_group_storage);
 
   iotWebConf.getApTimeoutParameter()->visible = true;
   iotWebConf.setConfigSavedCallback(on_config_saved);
