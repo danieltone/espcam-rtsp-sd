@@ -3,7 +3,7 @@
 #define APP_TITLE "ESP32CAM-RTSP"
 #define APP_VERSION "1.0"
 
-#define WIFI_SSID "Cam Config"
+#define WIFI_SSID "Cam Config2"
 #define WIFI_PASSWORD "password"
 #define CONFIG_VERSION "1.7"
 
@@ -52,7 +52,7 @@
 
 // Timelapse photo interval (seconds)
 #ifndef TIMELAPSE_SECONDS
-#define TIMELAPSE_SECONDS 300
+#define TIMELAPSE_SECONDS 30
 #endif
 
 // Video chunk duration (seconds)

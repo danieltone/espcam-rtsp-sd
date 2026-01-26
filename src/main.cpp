@@ -15,6 +15,7 @@
 #include <format_number.h>
 #include <moustache.h>
 #include <settings.h>
+#include <time.h>
 
 // SD storage
 #if SD_RECORDING_ENABLED
@@ -81,6 +82,7 @@ esp_err_t camera_init_result;
 #if SD_RECORDING_ENABLED
 // SD card state and paths
 static bool sd_ready = false;
+static bool time_synced = false;
 // Runtime-configurable knobs
 static bool cfg_sd_enabled = SD_RECORDING_ENABLED;
 static unsigned long cfg_timelapse_sec = TIMELAPSE_SECONDS;
@@ -92,9 +94,10 @@ static unsigned long last_record_frame_ms = 0;
 static unsigned long current_chunk_start_ms = 0;
 static String current_chunk_dir = "";
 
-static String sd_root = String("/sdcard") + String(SD_BASE_DIR);
-static String sd_photos = sd_root + String("/photos");
-static String sd_video = sd_root + String("/video");
+// Mount SD_MMC at root, all paths are absolute from root
+static String sd_root = String(SD_BASE_DIR);           // e.g. "/espcam_rtsp"
+static String sd_photos = sd_root + String("/photos"); // "/espcam_rtsp/photos"
+static String sd_video = sd_root + String("/video");   // "/espcam_rtsp/video"
 
 static uint64_t calc_dir_size(const String &path)
 {
@@ -109,7 +112,13 @@ static uint64_t calc_dir_size(const String &path)
       break;
     if (entry.isDirectory())
     {
-      total += calc_dir_size(String(entry.name()));
+      String childName = String(entry.name());
+      String childPath;
+      if (childName.length() > 0 && childName[0] == '/')
+        childPath = childName;
+      else
+        childPath = path + String("/") + childName;
+      total += calc_dir_size(childPath);
     }
     else
     {
@@ -125,23 +134,51 @@ static void ensure_dir(const String &path)
 {
   if (!SD_MMC.exists(path))
   {
-    SD_MMC.mkdir(path);
+    if (SD_MMC.mkdir(path))
+    {
+      log_i("Created directory: %s", path.c_str());
+    }
+    else
+    {
+      log_e("Failed to create directory: %s", path.c_str());
+    }
   }
 }
 
 static void init_sd_storage()
 {
-  // Use 1-bit mode for ESP32-CAM SD slot for reliability
+  // Use 1-bit mode for ESP32-CAM SD slot for better reliability
+  // Mount at /sdcard
   if (!SD_MMC.begin("/sdcard", true))
   {
-    log_e("SD_MMC begin failed");
+    log_e("SD_MMC begin failed - check if SD card is inserted");
     sd_ready = false;
     return;
   }
+  
+  uint8_t cardType = SD_MMC.cardType();
+  if (cardType == CARD_NONE)
+  {
+    log_e("No SD card detected");
+    sd_ready = false;
+    return;
+  }
+  
+  log_i("SD Card Type: %s", cardType == CARD_MMC ? "MMC" : cardType == CARD_SD ? "SDSC" : cardType == CARD_SDHC ? "SDHC" : "UNKNOWN");
+  uint64_t cardSize = SD_MMC.cardSize() / (1024 * 1024);
+  log_i("SD Card Size: %lluMB", cardSize);
+  log_i("Total space: %lluMB", SD_MMC.totalBytes() / (1024 * 1024));
+  log_i("Used space: %lluMB", SD_MMC.usedBytes() / (1024 * 1024));
+  
   sd_ready = true;
   ensure_dir(sd_root);
   ensure_dir(sd_photos);
   ensure_dir(sd_video);
+  
+  log_i("SD storage initialized successfully");
+  log_i("Root: %s", sd_root.c_str());
+  log_i("Photos: %s", sd_photos.c_str());
+  log_i("Video: %s", sd_video.c_str());
 }
 
 static void delete_oldest_in_dir(const String &path)
@@ -176,20 +213,45 @@ static void delete_oldest_in_dir(const String &path)
 
 static void rotate_if_exceeds_budget()
 {
-  const uint64_t max_bytes = (uint64_t)SD_MAX_STORAGE_MB * 1024ULL * 1024ULL;
+  const uint64_t max_bytes = (uint64_t)cfg_max_storage_mb * 1024ULL * 1024ULL;
   uint64_t used = calc_dir_size(sd_root);
+  
+  if (used > max_bytes)
+  {
+    log_w("Storage exceeded: %lluMB / %lluMB", used / (1024 * 1024), max_bytes / (1024 * 1024));
+  }
+  
   while (used > max_bytes)
   {
     // Prefer deleting oldest video frame, then photo
     delete_oldest_in_dir(sd_video);
     delete_oldest_in_dir(sd_photos);
-    used = calc_dir_size(sd_root);
+    uint64_t new_used = calc_dir_size(sd_root);
+    if (new_used == used)
+    {
+      // No files were deleted, avoid infinite loop
+      log_e("Cannot free up space - no files to delete");
+      break;
+    }
+    used = new_used;
   }
 }
 
-static String make_name_ms()
+static String make_timestamp_filename()
 {
-  // Use millis for monotonic increasing names
+  if (time_synced)
+  {
+    // Use UTC timestamp when time is synced
+    struct tm timeinfo;
+    if (getLocalTime(&timeinfo))
+    {
+      char filename[32];
+      // Format: YYYYMMDD_HHMMSS
+      strftime(filename, sizeof(filename), "%Y%m%d_%H%M%S", &timeinfo);
+      return String(filename);
+    }
+  }
+  // Fallback to millis if time not synced
   return String(millis());
 }
 
@@ -198,30 +260,53 @@ static void write_jpeg_to_file(const String &filepath)
   auto fb_len = cam.getSize();
   auto fb = cam.getfb();
   if (fb == nullptr || fb_len == 0)
+  {
+    log_e("Failed to capture frame - buffer is null or empty");
     return;
+  }
+  
   File f = SD_MMC.open(filepath, FILE_WRITE);
   if (!f)
   {
     log_e("Failed to open %s for write", filepath.c_str());
     return;
   }
-  f.write((const uint8_t *)fb, fb_len);
+  
+  size_t written = f.write((const uint8_t *)fb, fb_len);
   f.close();
+  
+  if (written != fb_len)
+  {
+    log_e("Write incomplete: %d/%d bytes to %s", written, fb_len, filepath.c_str());
+  }
+  else
+  {
+    log_d("Wrote %d bytes to %s", written, filepath.c_str());
+  }
 }
 
 static void take_timelapse_if_due()
 {
   if (!sd_ready || !cfg_sd_enabled)
+  {
+    // Only log warning once per minute to avoid spam
+    static unsigned long last_warning_ms = 0;
+    if (!sd_ready && (millis() - last_warning_ms > 60000))
+    {
+      log_w("Skipping timelapse - SD card not ready");
+      last_warning_ms = millis();
+    }
     return;
+  }
   unsigned long now = millis();
   if (now - last_photo_ms >= (unsigned long)cfg_timelapse_sec * 1000UL)
   {
     // Refresh frame buffer then save a snapshot
     cam.run();
-    String name = make_name_ms() + String(".jpg");
+    String name = make_timestamp_filename() + String(".jpg");
     String path = sd_photos + String("/") + name;
     write_jpeg_to_file(path);
-    log_i("Timelapse saved: %s", path.c_str());
+    log_i("Timelapse photo saved: %s", path.c_str());
     last_photo_ms = now;
     rotate_if_exceeds_budget();
   }
@@ -236,7 +321,7 @@ static void start_new_chunk_if_needed()
   {
     // Create a new chunk directory under /video
     current_chunk_start_ms = now;
-    current_chunk_dir = sd_video + String("/") + make_name_ms();
+    current_chunk_dir = sd_video + String("/") + make_timestamp_filename();
     ensure_dir(current_chunk_dir);
     log_i("New video chunk: %s", current_chunk_dir.c_str());
   }
@@ -250,7 +335,7 @@ static void record_frame_if_due()
   if (now - last_record_frame_ms >= (unsigned long)cfg_record_interval_ms)
   {
     cam.run();
-    String name = make_name_ms() + String(".jpg");
+    String name = make_timestamp_filename() + String(".jpg");
     String path = current_chunk_dir + String("/") + name;
     write_jpeg_to_file(path);
     last_record_frame_ms = now;
@@ -544,6 +629,36 @@ void on_connected()
     start_rtsp_server();
   else
     log_e("Not starting RTSP server: camera not initialized");
+  
+#if SD_RECORDING_ENABLED
+  // Sync time with NTP when connected to WiFi (not in AP mode)
+  if (iotWebConf.getState() == iotwebconf::NetworkState::OnLine)
+  {
+    log_i("Syncing time with NTP server...");
+    configTime(0, 0, "pool.ntp.org", "time.nist.gov");
+    
+    // Wait up to 5 seconds for time sync
+    int retry = 0;
+    struct tm timeinfo;
+    while (!getLocalTime(&timeinfo) && retry < 10)
+    {
+      delay(500);
+      retry++;
+    }
+    
+    if (retry < 10)
+    {
+      time_synced = true;
+      char timeStr[64];
+      strftime(timeStr, sizeof(timeStr), "%Y-%m-%d %H:%M:%S UTC", &timeinfo);
+      log_i("Time synced: %s", timeStr);
+    }
+    else
+    {
+      log_w("Failed to sync time with NTP");
+    }
+  }
+#endif
 }
 
 void on_config_saved()
@@ -695,9 +810,7 @@ void loop()
   }
 
 #if SD_RECORDING_ENABLED
-  // SD-based timelapse and chunked frame recording
+  // SD-based timelapse photos only
   take_timelapse_if_due();
-  start_new_chunk_if_needed();
-  record_frame_if_due();
 #endif
 }

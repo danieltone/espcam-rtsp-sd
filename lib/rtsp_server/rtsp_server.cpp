@@ -12,7 +12,16 @@ rtsp_server::rtsp_server(OV2640 &cam, unsigned long interval, int port /*= 554*/
 }
 size_t rtsp_server::num_connected()
 {
-	return clients_.size();
+	// Count only actually connected clients
+	size_t count = 0;
+	for (const auto &client : clients_)
+	{
+		if (client->wifi_client.connected() && !client->session->m_stopped)
+		{
+			count++;
+		}
+	}
+	return count;
 }
 
 void rtsp_server::doLoop()
